@@ -311,3 +311,126 @@ def backtest(
             "summary": {"max_hits_count": 0, "max_hits_occurrences": 0},
             "data": [], "cached": False,
         }
+
+
+# ── /run_crawler ──────────────────────────────────────────────
+# 由 Google Cloud Scheduler 每日呼叫，抓取台彩最新開獎並推回 GitHub
+@app.get("/run_crawler")
+def run_crawler(api_key: str = Security(check_api_key)):
+    import subprocess, sys, traceback
+
+    github_token = os.environ.get("GITHUB_TOKEN", "")
+    if not github_token:
+        raise HTTPException(status_code=500, detail="GITHUB_TOKEN 未設定")
+
+    try:
+        # 執行 crawler.py
+        result = subprocess.run(
+            [sys.executable, os.path.join(_BASE_DIR, "crawler.py")],
+            capture_output=True, text=True, timeout=120
+        )
+        crawler_stdout = result.stdout
+        crawler_stderr = result.stderr
+        crawler_ok = result.returncode == 0
+    except Exception as e:
+        return {"status": "error", "step": "crawler", "detail": str(e)}
+
+    # 推回 GitHub
+    push_log = []
+    push_ok = False
+    try:
+        import base64, urllib.request, urllib.error
+
+        # 讀取 repo 資訊（從 git remote）
+        repo_result = subprocess.run(
+            ["git", "-C", _BASE_DIR, "remote", "get-url", "origin"],
+            capture_output=True, text=True
+        )
+        remote_url = repo_result.stdout.strip()
+        # 解析 owner/repo，支援 https://github.com/owner/repo.git 格式
+        import re
+        m = re.search(r'github\.com[:/](.+?)(?:\.git)?$', remote_url)
+        if not m:
+            raise ValueError(f"無法解析 remote URL: {remote_url}")
+        repo_path = m.group(1)  # e.g. "username/reponame"
+
+        csv_files = [
+            "今彩539_歷史資料.csv",
+            "威力彩_歷史資料.csv",
+            "大樂透_歷史資料.csv",
+        ]
+
+        api_base = f"https://api.github.com/repos/{repo_path}/contents"
+        headers_base = {
+            "Authorization": f"token {github_token}",
+            "Accept": "application/vnd.github.v3+json",
+            "Content-Type": "application/json",
+            "User-Agent": "cloud-run-crawler",
+        }
+
+        for csv_name in csv_files:
+            csv_path = os.path.join(_BASE_DIR, csv_name)
+            if not os.path.exists(csv_path):
+                push_log.append(f"{csv_name}: 檔案不存在，跳過")
+                continue
+
+            # 讀取本地 CSV
+            with open(csv_path, "rb") as f:
+                content_bytes = f.read()
+            content_b64 = base64.b64encode(content_bytes).decode()
+
+            # 取得目前 GitHub 上的 SHA（PUT 需要）
+            get_url = f"{api_base}/{urllib.parse.quote(csv_name)}"
+            import urllib.parse
+            get_url = f"{api_base}/{urllib.parse.quote(csv_name)}"
+            get_req = urllib.request.Request(get_url, headers=headers_base, method="GET")
+            try:
+                with urllib.request.urlopen(get_req) as resp:
+                    file_info = json.loads(resp.read())
+                    sha = file_info.get("sha", "")
+            except urllib.error.HTTPError as e:
+                if e.code == 404:
+                    sha = ""  # 新檔案
+                else:
+                    push_log.append(f"{csv_name}: 取得SHA失敗 ({e.code})")
+                    continue
+
+            # 上傳（PUT）
+            put_body = json.dumps({
+                "message": f"[auto] 更新 {csv_name}",
+                "content": content_b64,
+                "sha": sha,
+                "committer": {
+                    "name": "Cloud Run Crawler",
+                    "email": "crawler@cloud-run.local"
+                }
+            }).encode()
+
+            put_req = urllib.request.Request(
+                get_url,
+                data=put_body,
+                headers=headers_base,
+                method="PUT"
+            )
+            try:
+                with urllib.request.urlopen(put_req) as resp:
+                    resp_data = json.loads(resp.read())
+                    commit_sha = resp_data.get("commit", {}).get("sha", "")[:7]
+                    push_log.append(f"{csv_name}: ✅ 推送成功 ({commit_sha})")
+            except urllib.error.HTTPError as e:
+                err_body = e.read().decode()
+                push_log.append(f"{csv_name}: ❌ 推送失敗 ({e.code}) {err_body[:100]}")
+
+        push_ok = all("✅" in l for l in push_log)
+
+    except Exception as e:
+        push_log.append(f"推送異常: {traceback.format_exc()[:300]}")
+
+    return {
+        "status": "ok" if crawler_ok and push_ok else "partial",
+        "crawler_ok": crawler_ok,
+        "crawler_stdout": crawler_stdout[-2000:] if crawler_stdout else "",
+        "crawler_stderr": crawler_stderr[-500:] if crawler_stderr else "",
+        "push_log": push_log,
+        "timestamp": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime()),
+    }
