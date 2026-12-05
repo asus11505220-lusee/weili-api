@@ -7,14 +7,14 @@ FILE_539   = '今彩539_歷史資料.csv'
 FILE_WEILI = '威力彩_歷史資料.csv'
 FILE_LOTTO = '大樂透_歷史資料.csv'
 
-PROXY = "https://taiwan-lottery-proxy.acer950428.workers.dev"
-API_539   = f"{PROXY}/TLCAPIWeB/Lottery/Daily539Result"
-API_WEILI = f"{PROXY}/TLCAPIWeB/Lottery/SuperLotto638Result"
-API_LOTTO = f"{PROXY}/TLCAPIWeB/Lottery/Lotto649Result"
+API_539   = "https://api.taiwanlottery.com/TLCAPIWeB/Lottery/Daily539Result"
+API_WEILI = "https://api.taiwanlottery.com/TLCAPIWeB/Lottery/SuperLotto638Result"
+API_LOTTO = "https://api.taiwanlottery.com/TLCAPIWeB/Lottery/Lotto649Result"
 
 HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36",
     "Accept": "application/json, text/plain, */*",
+    "Referer": "https://www.taiwanlottery.com/",
 }
 
 MAX_LOOKAHEAD = 5
@@ -42,13 +42,13 @@ def format_date(iso_date):
     return str(iso_date)
 
 
-def query_period(url, period):
+def query_period(url, period, res_key=None):
     try:
         resp = requests.get(
             url,
             params={"period": str(period)},
             headers=HEADERS,
-            timeout=20,
+            timeout=15,
         )
         resp.raise_for_status()
         data = resp.json()
@@ -60,9 +60,14 @@ def query_period(url, period):
         return None
 
     content = data.get("content") or {}
-    res_list = (content.get("daily539Res") or
-                content.get("superLotto638Res") or
-                content.get("lotto649Res"))
+    # 自動偵測回傳的資料key
+    if res_key:
+        res_list = content.get(res_key)
+    else:
+        res_list = (content.get("daily539Res") or
+                    content.get("superLotto638Res") or
+                    content.get("bigLottoRes") or
+                    content.get("lotto649Res"))
     if not res_list:
         return None
     return res_list[0]
@@ -131,6 +136,7 @@ def fetch_lotto():
             break
         date = format_date(item.get("lotteryDate", ""))
         size_arr = item.get("drawNumberSize") or []
+        # drawNumberSize 共7個數字：前6個為主號(已排序)，第7個為特別號
         if len(size_arr) != 7:
             print(f"⚠️ [大樂透] 第{next_issue}期號碼數量異常，略過: {size_arr}")
             continue
@@ -147,7 +153,7 @@ def fetch_lotto():
 
 
 if __name__ == "__main__":
-    print("🚀 啟動台彩爬取模式 (透過Cloudflare Worker代理)...")
+    print("🚀 啟動台彩官方API爬取模式 (period 逐期查詢)...")
     fetch_539()
     fetch_weili()
     fetch_lotto()
