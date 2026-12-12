@@ -4,6 +4,7 @@ from fastapi.middleware.cors import CORSMiddleware
 import os
 import json
 import time
+import requests
 import pandas as pd
 
 import weili_v8_engine
@@ -113,7 +114,7 @@ def _load_df(lottery_type: str) -> pd.DataFrame:
         try:
             df = pd.read_csv(path, encoding=enc)
             # 去除欄位名稱的 BOM 殘留與空白
-            df.columns = [str(c).lstrip('﻿').strip() for c in df.columns]
+            df.columns = [str(c).lstrip('\ufeff').strip() for c in df.columns]
             df = df.rename(columns=_COL_RENAME)
 
             # 位置式後備：若 header-based 對應失敗，按欄位順序強制命名
@@ -339,7 +340,7 @@ def run_crawler(api_key: str = Security(check_api_key)):
     push_log = []
     push_ok = False
     try:
-        import base64, urllib.request, urllib.error
+        import base64, urllib.request, urllib.error, urllib.parse
 
         # 讀取 repo 資訊（從 git remote）
         repo_result = subprocess.run(
@@ -380,8 +381,6 @@ def run_crawler(api_key: str = Security(check_api_key)):
             content_b64 = base64.b64encode(content_bytes).decode()
 
             # 取得目前 GitHub 上的 SHA（PUT 需要）
-            get_url = f"{api_base}/{urllib.parse.quote(csv_name)}"
-            import urllib.parse
             get_url = f"{api_base}/{urllib.parse.quote(csv_name)}"
             get_req = urllib.request.Request(get_url, headers=headers_base, method="GET")
             try:
@@ -434,3 +433,50 @@ def run_crawler(api_key: str = Security(check_api_key)):
         "push_log": push_log,
         "timestamp": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime()),
     }
+
+
+# ── /api/v1/tl_proxy ──────────────────────────────────────────
+# 台灣機房中繼通道：專供 GitHub Actions 查詢台彩官方 API（僅限三個白名單彩種）
+_TL_PROXY_ENDPOINTS = {
+    "539":   "https://api.taiwanlottery.com/TLCAPIWeB/Lottery/Daily539Result",
+    "weili": "https://api.taiwanlottery.com/TLCAPIWeB/Lottery/SuperLotto638Result",
+    "lotto": "https://api.taiwanlottery.com/TLCAPIWeB/Lottery/Lotto649Result",
+}
+
+_TL_PROXY_HEADERS = {
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+    "Accept": "application/json, text/plain, */*",
+    "Accept-Language": "zh-TW,zh;q=0.9,en-US;q=0.8,en;q=0.7",
+    "Referer": "https://www.taiwanlottery.com/",
+}
+
+
+@app.get("/api/v1/tl_proxy")
+def tl_proxy(
+    game: str = Query(..., description="彩種代碼：539、weili 或 lotto"),
+    period: str = Query(..., description="純數字期別，例如 115000110"),
+    api_key: str = Security(check_api_key),
+):
+    target_url = _TL_PROXY_ENDPOINTS.get(game)
+    if not target_url:
+        raise HTTPException(status_code=400, detail="不支援的彩種代碼，僅限 539 / weili / lotto")
+    if not period.isdigit() or len(period) > 15:
+        raise HTTPException(status_code=400, detail="期別格式錯誤，必須為純數字")
+
+    try:
+        resp = requests.get(
+            target_url,
+            params={"period": period},
+            headers=_TL_PROXY_HEADERS,
+            timeout=15,
+        )
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f"連線台彩 API 失敗: {e}")
+
+    if resp.status_code != 200:
+        raise HTTPException(status_code=resp.status_code, detail=f"台彩 API 回傳 HTTP {resp.status_code}")
+
+    try:
+        return resp.json()
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f"台彩回傳格式非 JSON: {e}")
