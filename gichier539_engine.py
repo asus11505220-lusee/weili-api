@@ -3,6 +3,7 @@ import os
 import math
 import random
 import itertools
+import datetime
 from itertools import combinations
 from collections import Counter
 import copy
@@ -1153,9 +1154,16 @@ def get_prediction(zodiac_id: int):
         # 洗淨資料：確保陣列裡面通通都是數字，並且只拿 5 顆球
         chosen_combo = [int(x) for x in chosen_combo if str(x).isdigit()][:5]
         
-        # 抓取下一期期號
+        # 抓取下一期期號（正確處理跨年換期）
         try:
-            next_issue_str = str(int(history[-1]['draw']) + 1)
+            last_issue_int = int(history[-1]['draw'])
+            tz = datetime.timezone(datetime.timedelta(hours=8))
+            current_roc_year = datetime.datetime.now(tz).year - 1911
+            last_year = last_issue_int // 1000000
+            if current_roc_year > last_year:
+                next_issue_str = str(current_roc_year * 1000000 + 1)
+            else:
+                next_issue_str = str(last_issue_int + 1)
         except:
             next_issue_str = "最新一期"
 

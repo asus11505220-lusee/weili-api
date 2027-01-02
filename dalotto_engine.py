@@ -5,6 +5,7 @@ dalotto_engine.py
 """
 
 import os
+import datetime
 import pandas as pd
 import numpy as np
 from collections import Counter
@@ -13,6 +14,16 @@ from collections import Counter
 from v7_engine import V7StructureEngine
 from hit_engine import HitOptimizedEngine
 from common_loader import normalize_csv, MAIN_COLS
+
+
+def _get_next_issue(last_issue: int) -> int:
+    """計算下一期期號，正確處理跨年換期（民國年3碼+當年度期數6碼）。"""
+    tz = datetime.timezone(datetime.timedelta(hours=8))
+    current_roc_year = datetime.datetime.now(tz).year - 1911
+    last_year = last_issue // 1000000
+    if current_roc_year > last_year:
+        return current_roc_year * 1000000 + 1
+    return last_issue + 1
 
 CSV_NAME = "大樂透_歷史資料.csv"
 
@@ -58,7 +69,7 @@ def get_prediction(zodiac_id: int):
             return {"status": "error", "message": "大樂透歷史資料不足（需至少20期）"}
 
         target_idx = len(df_lotto)  # 預測最新下一期
-        target_period = int(df_lotto.iloc[-1]["period"]) + 1
+        target_period = _get_next_issue(int(df_lotto.iloc[-1]["period"]))
 
         # 建立引擎
         base_engine = HitOptimizedEngine(df_lotto)

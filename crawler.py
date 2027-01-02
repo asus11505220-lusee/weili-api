@@ -2,6 +2,7 @@ import os
 import sys
 import csv
 import time
+import datetime
 import requests
 
 FILE_539   = '今彩539_歷史資料.csv'
@@ -23,6 +24,31 @@ HEADERS = {
 }
 
 MAX_LOOKAHEAD = 20
+
+
+def get_taipei_roc_year():
+    """取得台北時間的當前民國年（西元年 - 1911）"""
+    tz = datetime.timezone(datetime.timedelta(hours=8))
+    return datetime.datetime.now(tz).year - 1911
+
+
+def get_next_issue(last_issue):
+    """
+    計算下一期的起始期號，正確處理跨年換期問題。
+    台灣彩券期號格式：民國年(3碼) + 當年度期數(6碼)
+    每年 1/1 起重置為 {roc_year}000001
+    """
+    current_roc_year = get_taipei_roc_year()
+    if last_issue == 0:
+        return current_roc_year * 1000000 + 1
+
+    last_year = last_issue // 1000000  # 取前3碼（民國年）
+    if current_roc_year > last_year:
+        # 跨年：重置為新年度第一期
+        return current_roc_year * 1000000 + 1
+    else:
+        # 同年：直接 +1
+        return last_issue + 1
 
 
 def get_latest_issue(filename):
@@ -109,8 +135,8 @@ def fetch_539():
     print(f"📌 [今彩539] 目前CSV最後一期：{last_issue}")
     found = False
     had_error = False
-    for offset in range(1, MAX_LOOKAHEAD + 1):
-        next_issue = last_issue + offset
+    next_issue = get_next_issue(last_issue)
+    for offset in range(0, MAX_LOOKAHEAD):
         item, is_err = query_period("539", API_539, next_issue)
         if is_err:
             had_error = True
@@ -122,6 +148,7 @@ def fetch_539():
         nums = [str(n).zfill(2) for n in nums][:5]
         if len(nums) != 5:
             print(f"⚠️ [今彩539] 第{next_issue}期號碼數量異常，略過: {nums}")
+            next_issue += 1
             continue
         total_sum = str(sum(int(n) for n in nums))
         row = [str(next_issue), date] + nums + [total_sum]
@@ -129,6 +156,7 @@ def fetch_539():
             csv.writer(f).writerow(row)
         print(f"✅ 成功補進 今彩539 第 {next_issue} 期 ({date}): {nums}")
         found = True
+        next_issue += 1
         time.sleep(0.5)
     if had_error:
         print("❌ [今彩539] 抓取失敗，請檢查連線或 Cloud Run 狀態。")
@@ -142,8 +170,8 @@ def fetch_weili():
     print(f"📌 [威力彩] 目前CSV最後一期：{last_issue}")
     found = False
     had_error = False
-    for offset in range(1, MAX_LOOKAHEAD + 1):
-        next_issue = last_issue + offset
+    next_issue = get_next_issue(last_issue)
+    for offset in range(0, MAX_LOOKAHEAD):
         item, is_err = query_period("weili", API_WEILI, next_issue)
         if is_err:
             had_error = True
@@ -154,6 +182,7 @@ def fetch_weili():
         size_arr = item.get("drawNumberSize") or []
         if len(size_arr) != 7:
             print(f"⚠️ [威力彩] 第{next_issue}期號碼數量異常，略過: {size_arr}")
+            next_issue += 1
             continue
         nums = [str(n).zfill(2) for n in size_arr[:6]]
         second_area = str(size_arr[6]).zfill(2)
@@ -162,6 +191,7 @@ def fetch_weili():
             csv.writer(f).writerow(row)
         print(f"✅ 成功補進 威力彩 第 {next_issue} 期 ({date}): {nums} + 第二區 {second_area}")
         found = True
+        next_issue += 1
         time.sleep(0.5)
     if had_error:
         print("❌ [威力彩] 抓取失敗，請檢查連線或 Cloud Run 狀態。")
@@ -175,8 +205,8 @@ def fetch_lotto():
     print(f"📌 [大樂透] 目前CSV最後一期：{last_issue}")
     found = False
     had_error = False
-    for offset in range(1, MAX_LOOKAHEAD + 1):
-        next_issue = last_issue + offset
+    next_issue = get_next_issue(last_issue)
+    for offset in range(0, MAX_LOOKAHEAD):
         item, is_err = query_period("lotto", API_LOTTO, next_issue)
         if is_err:
             had_error = True
@@ -188,6 +218,7 @@ def fetch_lotto():
         # drawNumberSize 共7個數字：前6個為主號(已排序)，第7個為特別號
         if len(size_arr) != 7:
             print(f"⚠️ [大樂透] 第{next_issue}期號碼數量異常，略過: {size_arr}")
+            next_issue += 1
             continue
         nums = [str(n).zfill(2) for n in size_arr[:6]]
         special_str = str(size_arr[6]).zfill(2)
@@ -196,6 +227,7 @@ def fetch_lotto():
             csv.writer(f).writerow(row)
         print(f"✅ 成功補進 大樂透 第 {next_issue} 期 ({date}): {nums} + 特別號 {special_str}")
         found = True
+        next_issue += 1
         time.sleep(0.5)
     if had_error:
         print("❌ [大樂透] 抓取失敗，請檢查連線或 Cloud Run 狀態。")

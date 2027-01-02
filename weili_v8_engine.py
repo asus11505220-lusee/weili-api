@@ -1024,8 +1024,15 @@ def get_prediction(zodiac_id: int):
         chosen_zone1 = list(zone1_combos[chosen_idx]['combo'])
         chosen_zone2 = zone2_ordered[chosen_idx]
         
-        # 安全轉型，避免字串相加錯誤導致 API 崩潰
-        next_issue = str(int(str(data[-1]['draw']).strip()) + 1)
+        # 安全轉型，避免字串相加錯誤導致 API 崩潰；正確處理跨年換期
+        last_issue_int = int(str(data[-1]['draw']).strip())
+        tz = datetime.timezone(datetime.timedelta(hours=8))
+        current_roc_year = datetime.datetime.now(tz).year - 1911
+        last_year = last_issue_int // 1000000
+        if current_roc_year > last_year:
+            next_issue = str(current_roc_year * 1000000 + 1)
+        else:
+            next_issue = str(last_issue_int + 1)
         
         return {
             "status": "success",
